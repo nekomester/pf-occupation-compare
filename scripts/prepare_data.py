@@ -4,14 +4,16 @@
 出力:
   data/processed/occupations.csv  職業の一覧（収録番号、職業名）
   data/processed/scores.csv       職業 × 項目の数値（縦持ち）
-  data/processed/source.json      出典表示用のファイル名・バージョン・最終更新日
+  data/processed/source.json      出典表示用のファイル名・バージョン・最終更新日・ダウンロード日
 
-実行: uv run python scripts/prepare_data.py [元データのパス]
+実行: uv run python scripts/prepare_data.py --downloaded 2026-12-10 [元データのパス]
+  --downloaded  job tag からダウンロードした日（出典表示に必要。利用規約 第9条）
 """
 
+import argparse
+import datetime as dt
 import json
 import re
-import sys
 from pathlib import Path
 
 import pandas as pd
@@ -146,13 +148,24 @@ def build_scores(body: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
     ].reset_index(drop=True)
 
 
-def main(argv: list[str]) -> None:
-    path = Path(argv[1]) if len(argv) > 1 else find_raw_file()
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "path", nargs="?", type=Path, help="元データのパス（省略時は data/raw/ から探す）"
+    )
+    parser.add_argument(
+        "--downloaded",
+        required=True,
+        type=dt.date.fromisoformat,
+        help="job tag からダウンロードした日（YYYY-MM-DD）",
+    )
+    args = parser.parse_args(argv)
+    path = args.path or find_raw_file()
     body, labels, preamble = read_raw(path)
 
     occupations = build_occupations(body)
     scores = build_scores(body, labels)
-    source = extract_source(path, preamble)
+    source = extract_source(path, preamble) | {"downloaded": args.downloaded.isoformat()}
 
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     occupations.to_csv(PROCESSED_DIR / "occupations.csv", index=False)
@@ -170,4 +183,4 @@ def main(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    main()

@@ -26,7 +26,7 @@ uv run streamlit run app.py
 ## データの準備
 
 1. job tag のダウンロードページ（https://shigoto.mhlw.go.jp/User/download）から「簡易版数値系ダウンロードデータ」の CSV（`IPD_DL_numeric_<バージョン>.csv`）を取得し、`data/raw/` に置く（`IPD_DL_numeric_*.csv` は1つだけにする）
-2. `uv run python scripts/prepare_data.py` を実行する
+2. `uv run python scripts/prepare_data.py --downloaded <ダウンロードした日（例: 2026-12-10）>` を実行する
 
 `data/processed/` に次のファイルが出力されます。
 
