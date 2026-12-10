@@ -1,0 +1,30 @@
+[project]
+name = "pf-occupation-compare"
+version = "0.1.0"
+description = "job tag の職業データで2つの職業を比較する Streamlit アプリ（ポートフォリオ）"
+requires-python = ">=3.12"
+dependencies = [
+    "pandas>=3.1.2",
+    "plotly>=7.2.0",
+    "streamlit>=1.68.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
