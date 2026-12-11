@@ -7,9 +7,14 @@
   正規化値（norm） 領域ごとに、全職業の最小値を 0、最大値を 1 にした値。
                    領域によって尺度が違う（スキルは最大 7 近く、興味は 1〜5 など）ため、
                    比較と類似度はこの値で行う。
-  類似度           1 − RMSE（正規化値の差の二乗平均平方根）。1 なら全項目が同じ値。
-                   二乗誤差を領域ごとに平均してから領域間で平均するので、
+  中心化値（centered） 正規化値から、その項目の全職業の平均を引いた値。
+                   「その職業ならではの特徴」を表す（どの職業でも高い項目は 0 に近くなる）。
+  類似度           中心化値のコサイン類似度（−1〜1）。1 なら特徴の向きが同じ、
+                   0 なら関係がない、−1 なら特徴が逆。
+                   各項目に 1/√(その領域の項目数) の重みを掛けてから全領域まとめて計算するので、
                    項目数の多い領域（スキル 39 項目）が少ない領域（興味 6 項目）を圧倒しない。
+                   （領域ごとにコサインを求めて平均する方式は、項目の少ない領域の
+                   偶然の一致に引きずられやすいため採らない）
 """
 
 from collections.abc import Sequence
@@ -21,11 +26,14 @@ DOMAINS = ["スキル", "知識", "興味", "仕事価値観"]
 
 
 def normalize(scores: pd.DataFrame) -> pd.DataFrame:
-    """領域ごとに min-max で 0〜1 に変換した列 norm を加えて返す。"""
+    """領域ごとに min-max で 0〜1 に変換した列 norm と、
+    norm から項目ごとの全職業平均を引いた列 centered を加えて返す。"""
     grouped = scores.groupby("domain")["value"]
     low, high = grouped.transform("min"), grouped.transform("max")
     span = (high - low).replace(0, np.nan)
-    return scores.assign(norm=((scores["value"] - low) / span).fillna(0.0))
+    norm = ((scores["value"] - low) / span).fillna(0.0)
+    centered = norm - norm.groupby(scores["item_id"]).transform("mean")
+    return scores.assign(norm=norm, centered=centered)
 
 
 def _select(scores: pd.DataFrame, domains: Sequence[str] | None) -> pd.DataFrame:
@@ -37,21 +45,36 @@ def _select(scores: pd.DataFrame, domains: Sequence[str] | None) -> pd.DataFrame
     return scores[scores["domain"].isin(domains)]
 
 
-def _domain_mse(scores: pd.DataFrame, base: int, domains: Sequence[str] | None) -> pd.DataFrame:
-    """基準の職業と各職業の、領域ごとの平均二乗誤差（職業 × 領域）を返す。
+def _domain_sums(scores: pd.DataFrame, base: int, domains: Sequence[str] | None) -> pd.DataFrame:
+    """基準の職業と各職業について、コサイン類似度の材料（重み付きの積和）を領域ごとに返す。
 
-    基準の職業にデータがない領域は列に含めない。相手にデータがない領域は NaN。
+    行は (occupation_id, domain)、列は xy（内積）, xx（相手のノルム²）, yy（基準のノルム²）。
+    重みは 1/(基準の職業のその領域の項目数)（中心化値に 1/√n を掛けたことに相当）。
+    両方に値がある項目だけを使う。基準の職業にデータがなければ空。
     """
     selected = _select(scores, domains)
     base_rows = selected[selected["occupation_id"] == base]
     if base_rows.empty:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=["xy", "xx", "yy"])
 
-    base_norm = base_rows.set_index("item_id")["norm"]
-    others = selected[selected["item_id"].isin(base_norm.index)]
-    sq = (others["norm"] - others["item_id"].map(base_norm)) ** 2
-    mse = others.assign(sq=sq).groupby(["occupation_id", "domain"])["sq"].mean().unstack("domain")
-    return mse.reindex(columns=[d for d in DOMAINS if d in set(base_rows["domain"])])
+    base_c = base_rows.set_index("item_id")["centered"]
+    weight = 1 / base_rows.groupby("domain")["item_id"].nunique()
+    others = selected[selected["item_id"].isin(base_c.index)]
+    x = others["centered"]
+    y = others["item_id"].map(base_c)
+    w = others["domain"].map(weight)
+    return (
+        others.assign(xy=w * x * y, xx=w * x * x, yy=w * y * y)
+        .groupby(["occupation_id", "domain"])[["xy", "xx", "yy"]]
+        .sum()
+    )
+
+
+def _cosine(sums: pd.DataFrame) -> pd.Series:
+    """職業ごとに積和を足し合わせてコサイン類似度にする。ノルムが 0 なら 0（特徴なし）。"""
+    total = sums.groupby("occupation_id").sum()
+    denom = np.sqrt(total["xx"] * total["yy"])
+    return (total["xy"] / denom.where(denom > 0)).fillna(0.0).clip(-1.0, 1.0)
 
 
 def compare(
@@ -96,17 +119,14 @@ def compare(
 def similarity(
     scores: pd.DataFrame, a: int, b: int, domains: Sequence[str] | None = None
 ) -> float | None:
-    """2つの職業の類似度（0〜1）。両方にデータがある領域だけで計算する。
+    """2つの職業の類似度（−1〜1）。両方にデータがある領域だけで計算する。
 
     共通する領域がなければ None。
     """
-    mse = _domain_mse(scores, a, domains)
-    if b not in mse.index:
+    sums = _domain_sums(scores, a, domains)
+    if sums.empty or b not in sums.index.get_level_values("occupation_id"):
         return None
-    row = mse.loc[b].dropna()
-    if row.empty:
-        return None
-    return float(1 - np.sqrt(row.mean()))
+    return float(_cosine(sums.loc[[b]]).iloc[0])
 
 
 def rank_similar(
@@ -121,12 +141,13 @@ def rank_similar(
     （比べる領域の数が職業ごとに違うと、類似度を公平に比べられないため）。
     列: rank, occupation_id, similarity
     """
-    mse = _domain_mse(scores, base, domains)
-    if mse.empty or mse.columns.empty:
+    sums = _domain_sums(scores, base, domains)
+    if sums.empty:
         return pd.DataFrame(columns=["rank", "occupation_id", "similarity"])
 
-    mse = mse.drop(index=base, errors="ignore").dropna()
-    sim = (1 - np.sqrt(mse.mean(axis=1))).rename("similarity")
+    n_domains = sums.groupby("occupation_id").size()
+    complete = n_domains.index[n_domains == n_domains.get(base, 0)].drop(base, errors="ignore")
+    sim = _cosine(sums.loc[complete]).rename("similarity")
     ranked = (
         sim.reset_index()
         .sort_values(["similarity", "occupation_id"], ascending=[False, True])

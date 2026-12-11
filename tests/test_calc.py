@@ -20,20 +20,26 @@ def make_scores(rows: list[tuple[int, str, str, float]]) -> pd.DataFrame:
 @pytest.fixture
 def scores() -> pd.DataFrame:
     # スキルは 0〜4、興味は 1〜5 の尺度。正規化するとどちらも 0〜1 になる。
+    # 中心化値（項目ごとに全職業の平均を引いた値）:
+    #   スキル: 職業1・2・4 は同じ向きの特徴、職業3 はその逆
+    #   興味:   職業1 と 2 は逆の特徴、職業3 はどの項目も平均ちょうど（特徴なし）
     return normalize(
         make_scores(
             [
-                (1, "スキル", "s1", 0.0),
-                (1, "スキル", "s2", 4.0),
-                (1, "興味", "i1", 1.0),
-                (2, "スキル", "s1", 0.0),
-                (2, "スキル", "s2", 4.0),
-                (2, "興味", "i1", 5.0),
-                (3, "スキル", "s1", 2.0),
-                (3, "スキル", "s2", 2.0),
-                (3, "興味", "i1", 1.0),
-                (4, "スキル", "s1", 0.0),  # 興味のデータがない職業
-                (4, "スキル", "s2", 4.0),
+                (1, "スキル", "s1", 4.0),
+                (1, "スキル", "s2", 0.0),
+                (1, "興味", "i1", 5.0),
+                (1, "興味", "i2", 1.0),
+                (2, "スキル", "s1", 4.0),
+                (2, "スキル", "s2", 0.0),
+                (2, "興味", "i1", 1.0),
+                (2, "興味", "i2", 5.0),
+                (3, "スキル", "s1", 0.0),
+                (3, "スキル", "s2", 4.0),
+                (3, "興味", "i1", 3.0),
+                (3, "興味", "i2", 3.0),
+                (4, "スキル", "s1", 4.0),  # 興味のデータがない職業
+                (4, "スキル", "s2", 0.0),
             ]
         )
     )
@@ -46,36 +52,62 @@ def test_normalize_per_domain(scores: pd.DataFrame) -> None:
     assert skill["norm"].min() == 0.0 and skill["norm"].max() == 1.0
     assert interest["norm"].min() == 0.0 and interest["norm"].max() == 1.0
     assert (
-        scores.loc[(scores["occupation_id"] == 3) & (scores["item"] == "s1"), "norm"].item() == 0.5
+        scores.loc[(scores["occupation_id"] == 3) & (scores["item"] == "i1"), "norm"].item() == 0.5
     )
+
+
+def test_normalize_centers_each_item(scores: pd.DataFrame) -> None:
+    means = scores.groupby("item_id")["centered"].mean()
+
+    assert means.abs().max() == pytest.approx(0.0)
+    # s1 の正規化値は 1, 1, 0, 1（平均 0.75）
+    assert scores.loc[
+        (scores["occupation_id"] == 3) & (scores["item"] == "s1"), "centered"
+    ].item() == pytest.approx(-0.75)
 
 
 def test_normalize_constant_domain_is_zero() -> None:
     df = normalize(make_scores([(1, "興味", "i1", 3.0), (2, "興味", "i1", 3.0)]))
 
     assert df["norm"].tolist() == [0.0, 0.0]
+    assert df["centered"].tolist() == [0.0, 0.0]
 
 
 def test_similarity_identical_is_one(scores: pd.DataFrame) -> None:
-    assert similarity(scores, 1, 1) == 1.0
+    assert similarity(scores, 1, 1) == pytest.approx(1.0)
 
 
-def test_similarity_weights_domains_equally(scores: pd.DataFrame) -> None:
-    # 職業1と2: スキルは同じ（MSE 0）、興味は正規化値で 0 と 1（MSE 1）
-    # → 領域の平均 MSE = 0.5、類似度 = 1 − √0.5
-    assert similarity(scores, 1, 2) == pytest.approx(1 - math.sqrt(0.5))
-    # 職業1と3: スキルは 0.5 ずつ違う（MSE 0.25）、興味は同じ（MSE 0）
-    assert similarity(scores, 1, 3) == pytest.approx(1 - math.sqrt(0.125))
+def test_similarity_combines_domains(scores: pd.DataFrame) -> None:
+    # 中心化値（正規化値 − 項目平均）
+    #   職業1: スキル (0.25, −0.25)、興味 (0.5, −0.5)
+    #   職業2: スキル (0.25, −0.25)、興味 (−0.5, 0.5)
+    #   職業3: スキル (−0.75, 0.75)、興味 (0, 0)
+    # 各領域 2 項目なので重みは 1/2。
+    # 1と2: 内積 = (0.125 − 0.5)/2 = −0.1875、ノルム² はどちらも (0.125 + 0.5)/2 = 0.3125
+    assert similarity(scores, 1, 2) == pytest.approx(-0.6)
+    # 1と3: 内積 = −0.375/2、職業3のノルム² = 1.125/2 → −0.1875/√(0.5625 × 0.3125) = −1/√5
+    assert similarity(scores, 1, 3) == pytest.approx(-1 / math.sqrt(5))
+
+
+def test_similarity_not_dominated_by_item_count(scores: pd.DataFrame) -> None:
+    # スキルの項目を倍に増やしても（同じ値の項目を足しても）類似度は変わらない
+    extra = scores[scores["domain"] == "スキル"].assign(
+        item=lambda d: d["item"] + "_copy", item_id=lambda d: d["item_id"] + "_copy"
+    )
+    doubled = pd.concat([scores, extra], ignore_index=True)
+
+    assert similarity(doubled, 1, 2) == pytest.approx(similarity(scores, 1, 2))
+    assert similarity(doubled, 1, 3) == pytest.approx(similarity(scores, 1, 3))
 
 
 def test_similarity_uses_common_domains_only(scores: pd.DataFrame) -> None:
-    # 職業4は興味のデータがないので、スキルだけで比べる（同じ値）
-    assert similarity(scores, 1, 4) == 1.0
+    # 職業4は興味のデータがないので、スキルだけで比べる（同じ向き）
+    assert similarity(scores, 1, 4) == pytest.approx(1.0)
 
 
 def test_similarity_with_selected_domains(scores: pd.DataFrame) -> None:
-    assert similarity(scores, 1, 2, domains=["スキル"]) == 1.0
-    assert similarity(scores, 1, 2, domains=["興味"]) == 0.0
+    assert similarity(scores, 1, 2, domains=["スキル"]) == pytest.approx(1.0)
+    assert similarity(scores, 1, 2, domains=["興味"]) == pytest.approx(-1.0)
 
 
 def test_similarity_without_common_domain_is_none(scores: pd.DataFrame) -> None:
@@ -93,7 +125,7 @@ def test_rank_similar_orders_by_similarity(scores: pd.DataFrame) -> None:
     # 職業4は基準の職業が持つ「興味」がないので候補から外れる
     assert ranked["occupation_id"].tolist() == [3, 2]
     assert ranked["rank"].tolist() == [1, 2]
-    assert ranked["similarity"].iloc[0] == pytest.approx(1 - math.sqrt(0.125))
+    assert ranked["similarity"].tolist() == pytest.approx([-1 / math.sqrt(5), -0.6])
 
 
 def test_rank_similar_top_n_and_domains(scores: pd.DataFrame) -> None:
@@ -111,13 +143,13 @@ def test_rank_similar_base_without_data_is_empty(scores: pd.DataFrame) -> None:
 def test_compare_includes_items_missing_on_one_side(scores: pd.DataFrame) -> None:
     result = compare(scores, 1, 4)
 
-    assert result["item"].tolist() == ["s1", "s2", "i1"]
+    assert result["item"].tolist() == ["s1", "s2", "i1", "i2"]
     interest = result[result["item"] == "i1"].iloc[0]
-    assert interest["value_a"] == 1.0
+    assert interest["value_a"] == 5.0
     assert pd.isna(interest["value_b"]) and pd.isna(interest["diff"])
 
 
 def test_compare_diff_is_b_minus_a(scores: pd.DataFrame) -> None:
     result = compare(scores, 1, 3, domains=["スキル"])
 
-    assert result["diff"].tolist() == [0.5, -0.5]
+    assert result["diff"].tolist() == [-1.0, 1.0]
