@@ -2,6 +2,8 @@
 
 job tag（職業情報提供サイト）の数値データを使い、2つの職業のスキル・興味などを比較する Streamlit アプリです（ポートフォリオ）。
 
+**公開中のアプリ:** https://pf-occupation-compare-fmpxkzupsaqlbswvxl5jxx.streamlit.app/
+
 本アプリは個人が作成したもので、厚生労働省および労働政策研究・研修機構（JILPT）とは関係ありません。
 
 ## 構成
