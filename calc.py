@@ -7,9 +7,13 @@
   正規化値（norm） 領域ごとに、全職業の最小値を 0、最大値を 1 にした値。
                    領域によって尺度が違う（スキルは最大 7 近く、興味は 1〜5 など）ため、
                    比較と類似度はこの値で行う。
-  中心化値（centered） 正規化値から、その項目の全職業の平均を引いた値。
-                   「その職業ならではの特徴」を表す（どの職業でも高い項目は 0 に近くなる）。
-  類似度           中心化値のコサイン類似度（−1〜1）。1 なら特徴の向きが同じ、
+  中心化値（centered） 正規化値から、(1) その項目の全職業の平均を引き、
+                   (2) さらにその職業のその領域内の平均を引いた値。
+                   (1) でどの職業でも高い項目の影響を除き、(2) で職業全体の水準
+                   （どの項目も高い・低い）を除く。残るのは「その職業ならではの凸凹の形」。
+                   (2) がないと、どの項目も低い職業同士（例: パン職人とデータ入力）が
+                   仕事の中身と関係なく似ていると判定される。
+  類似度           中心化値のコサイン類似度（−1〜1）。1 なら特徴の形が同じ、
                    0 なら関係がない、−1 なら特徴が逆。
                    各項目に 1/√(その領域の項目数) の重みを掛けてから全領域まとめて計算するので、
                    項目数の多い領域（スキル 39 項目）が少ない領域（興味 6 項目）を圧倒しない。
@@ -27,13 +31,14 @@ DOMAINS = ["スキル", "知識", "興味", "仕事価値観"]
 
 def normalize(scores: pd.DataFrame) -> pd.DataFrame:
     """領域ごとに min-max で 0〜1 に変換した列 norm と、
-    norm から項目ごとの全職業平均を引いた列 centered を加えて返す。"""
+    norm から項目の平均と職業の領域内の平均を引いた列 centered を加えて返す。"""
     grouped = scores.groupby("domain")["value"]
     low, high = grouped.transform("min"), grouped.transform("max")
     span = (high - low).replace(0, np.nan)
     norm = ((scores["value"] - low) / span).fillna(0.0)
-    centered = norm - norm.groupby(scores["item_id"]).transform("mean")
-    return scores.assign(norm=norm, centered=centered)
+    by_item = norm - norm.groupby(scores["item_id"]).transform("mean")
+    level = by_item.groupby([scores["occupation_id"], scores["domain"]]).transform("mean")
+    return scores.assign(norm=norm, centered=by_item - level)
 
 
 def _select(scores: pd.DataFrame, domains: Sequence[str] | None) -> pd.DataFrame:

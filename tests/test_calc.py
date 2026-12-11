@@ -20,7 +20,8 @@ def make_scores(rows: list[tuple[int, str, str, float]]) -> pd.DataFrame:
 @pytest.fixture
 def scores() -> pd.DataFrame:
     # スキルは 0〜4、興味は 1〜5 の尺度。正規化するとどちらも 0〜1 になる。
-    # 中心化値（項目ごとに全職業の平均を引いた値）:
+    # 中心化値（項目の平均と、職業の領域内の平均を引いた値。
+    # この fixture では職業の領域内の平均がもともと 0 なので、項目の平均を引くだけと同じ）:
     #   スキル: 職業1・2・4 は同じ向きの特徴、職業3 はその逆
     #   興味:   職業1 と 2 は逆の特徴、職業3 はどの項目も平均ちょうど（特徴なし）
     return normalize(
@@ -56,14 +57,36 @@ def test_normalize_per_domain(scores: pd.DataFrame) -> None:
     )
 
 
-def test_normalize_centers_each_item(scores: pd.DataFrame) -> None:
-    means = scores.groupby("item_id")["centered"].mean()
+def test_normalize_centers_items_and_occupation_level(scores: pd.DataFrame) -> None:
+    level = scores.groupby(["occupation_id", "domain"])["centered"].mean()
 
-    assert means.abs().max() == pytest.approx(0.0)
-    # s1 の正規化値は 1, 1, 0, 1（平均 0.75）
+    assert level.abs().max() == pytest.approx(0.0)
+    # s1 の正規化値は 1, 1, 0, 1（平均 0.75）。職業3のスキルは (−0.75, 0.75) で平均 0
     assert scores.loc[
         (scores["occupation_id"] == 3) & (scores["item"] == "s1"), "centered"
     ].item() == pytest.approx(-0.75)
+
+
+def test_similarity_ignores_overall_level() -> None:
+    # 職業2は職業1の全項目を 1 ずつ上げた形（水準だけ違う）。職業3は形が逆。
+    df = normalize(
+        make_scores(
+            [
+                (1, "スキル", "s1", 3.0),
+                (1, "スキル", "s2", 2.0),
+                (1, "スキル", "s3", 1.0),
+                (2, "スキル", "s1", 4.0),
+                (2, "スキル", "s2", 3.0),
+                (2, "スキル", "s3", 2.0),
+                (3, "スキル", "s1", 1.0),
+                (3, "スキル", "s2", 2.0),
+                (3, "スキル", "s3", 3.0),
+            ]
+        )
+    )
+
+    assert similarity(df, 1, 2) == pytest.approx(1.0)
+    assert rank_similar(df, 1)["occupation_id"].tolist() == [2, 3]
 
 
 def test_normalize_constant_domain_is_zero() -> None:
@@ -98,6 +121,11 @@ def test_similarity_not_dominated_by_item_count(scores: pd.DataFrame) -> None:
 
     assert similarity(doubled, 1, 2) == pytest.approx(similarity(scores, 1, 2))
     assert similarity(doubled, 1, 3) == pytest.approx(similarity(scores, 1, 3))
+
+
+def test_similarity_without_features_is_zero(scores: pd.DataFrame) -> None:
+    # 職業3の興味は中心化値がすべて 0（特徴なし）なので、ノルムが 0 になり類似度は 0
+    assert similarity(scores, 1, 3, domains=["興味"]) == 0.0
 
 
 def test_similarity_uses_common_domains_only(scores: pd.DataFrame) -> None:
