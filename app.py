@@ -26,6 +26,16 @@ DEFAULT_PAIR = ("看護師", "薬剤師")
 
 PLOTLY_CONFIG = {"displayModeBar": False}
 
+# 領域ごとの回答尺度（JILPT 資料シリーズ No.260 p.25・p.51、No.310 p.62〜66）
+SCALES = {
+    "スキル": dict(
+        label="レベル", low=0, high=7, note="0〜7 の8段階。目安の文言が項目ごとに異なる"
+    ),
+    "知識": dict(label="重要度", low=0, high=5, note="0（仕事とは無関係）〜5 の6段階"),
+    "興味": dict(label="向いている程度", low=1, high=5, note="1〜5 の5段階"),
+    "仕事価値観": dict(label="満足感の得やすさ", low=1, high=5, note="1〜5 の5段階"),
+}
+
 
 @st.cache_data
 def load_data() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str]]:
@@ -62,7 +72,7 @@ def wrap_label(text: str, width: int = 5) -> str:
     return "<br>".join(text[i : i + width] for i in range(0, len(text), width))
 
 
-def radar_chart(df: pd.DataFrame, name_a: str, name_b: str, value_range: tuple[float, float]):
+def radar_chart(df: pd.DataFrame, name_a: str, name_b: str, scale: dict):
     labels = [wrap_label(t) for t in df["item"]]
     theta = [*labels, labels[0]]  # 線を閉じるため先頭を末尾に足す
     fig = go.Figure()
@@ -90,14 +100,17 @@ def radar_chart(df: pd.DataFrame, name_a: str, name_b: str, value_range: tuple[f
             bgcolor="rgba(0,0,0,0)",
             angularaxis=dict(gridcolor=GRID_COLOR, rotation=90, direction="clockwise"),
             radialaxis=dict(
-                range=value_range, gridcolor=GRID_COLOR, nticks=4, tickfont=dict(size=10)
+                range=[scale["low"], scale["high"]],
+                dtick=1,
+                gridcolor=GRID_COLOR,
+                tickfont=dict(size=10),
             ),
         ),
     )
     return fig
 
 
-def diff_chart(df: pd.DataFrame, name_a: str, name_b: str):
+def diff_chart(df: pd.DataFrame, name_a: str, name_b: str, scale: dict):
     """差の大きい項目について、A と B の値を線で結んだ点で並べる（ダンベルチャート）。"""
     top = (
         df.dropna(subset=["diff"])
@@ -105,11 +118,13 @@ def diff_chart(df: pd.DataFrame, name_a: str, name_b: str):
         .nlargest(TOP_DIFF_ITEMS, "abs_diff")
         .iloc[::-1]  # 差の大きい項目を上にする
     )
+    # スマホ幅で図の領域を広く取るため、長い項目名は改行する
+    labels = [wrap_label(t, width=7) for t in top["item"]]
     fig = go.Figure()
     seg_x, seg_y = [], []
-    for _, row in top.iterrows():
+    for label, (_, row) in zip(labels, top.iterrows(), strict=True):
         seg_x += [row["value_a"], row["value_b"], None]
-        seg_y += [row["item"], row["item"], None]
+        seg_y += [label, label, None]
     fig.add_trace(
         go.Scatter(
             x=seg_x,
@@ -124,16 +139,24 @@ def diff_chart(df: pd.DataFrame, name_a: str, name_b: str):
         fig.add_trace(
             go.Scatter(
                 x=top[col],
-                y=top["item"],
+                y=labels,
+                customdata=top["item"],
                 name=name,
                 mode="markers",
                 marker=dict(size=12, color=color, line=dict(color="white", width=2)),
-                hovertemplate="%{y}: %{x:.2f}<extra>" + name + "</extra>",
+                hovertemplate="%{customdata}: %{x:.2f}<extra>" + name + "</extra>",
             )
         )
     fig.update_layout(
-        **base_layout(80 + 36 * len(top)),
-        xaxis=dict(title="値（job tag の数値）", gridcolor=GRID_COLOR, zeroline=False),
+        **base_layout(100 + 44 * len(top)),
+        # 差を実際より大きく見せないよう、軸は尺度の全範囲に固定する
+        xaxis=dict(
+            title=f"{scale['label']}（{scale['low']}〜{scale['high']}）",
+            range=[scale["low"] - 0.2, scale["high"] + 0.2],
+            dtick=1,
+            gridcolor=GRID_COLOR,
+            zeroline=False,
+        ),
         yaxis=dict(automargin=True),
         hovermode="closest",
     )
@@ -166,8 +189,10 @@ def similar_table(base: int, domains: tuple[str, ...], names: pd.Series) -> None
         hide_index=True,
         width="stretch",
         column_config={
-            "rank": st.column_config.NumberColumn("順位", width="small"),
-            "similarity": st.column_config.NumberColumn("類似度", format="%.3f", width="small"),
+            # スマホ幅で類似度の列が切れないよう、順位と類似度の列は固定幅にする
+            "rank": st.column_config.NumberColumn("順位", width=44),
+            "職業名": st.column_config.TextColumn("職業名"),
+            "similarity": st.column_config.NumberColumn("類似度", format="%.3f", width=64),
         },
     )
 
@@ -178,7 +203,6 @@ st.set_page_config(page_title="職業比較 | job tag データ", page_icon="�
 
 occupations, scores, source = load_data()
 names = occupations.set_index("occupation_id")["name"]
-domain_range = scores.groupby("domain")["value"].agg(["min", "max"])
 
 st.title("職業比較")
 st.caption(
@@ -249,14 +273,15 @@ for tab, domain in zip(st.tabs(list(domains)), domains, strict=True):
         lacking = [
             n for n, col in [(name_a, "value_a"), (name_b, "value_b")] if df[col].isna().all()
         ]
+        scale = SCALES[domain]
         if lacking:
             st.info(f"{'、'.join(lacking)}は「{domain}」のデータがないため、図は表示しません。")
         elif len(df) <= RADAR_MAX_ITEMS:
-            rng = tuple(domain_range.loc[domain, ["min", "max"]])
-            st.plotly_chart(radar_chart(df, name_a, name_b, rng), config=PLOTLY_CONFIG)
+            st.plotly_chart(radar_chart(df, name_a, name_b, scale), config=PLOTLY_CONFIG)
         else:
             st.markdown(f"**差が大きい {TOP_DIFF_ITEMS} 項目**（全 {len(df)} 項目は下の表）")
-            st.plotly_chart(diff_chart(df, name_a, name_b), config=PLOTLY_CONFIG)
+            st.plotly_chart(diff_chart(df, name_a, name_b, scale), config=PLOTLY_CONFIG)
+        st.caption(f"値: {scale['label']}（{scale['note']}）。就業者への調査の平均値です。")
 
         with st.expander(f"全項目の数値（{len(df)} 項目）"):
             st.dataframe(
@@ -281,9 +306,14 @@ with tab_b:
 with st.expander("計算方法"):
     st.markdown(
         """
-- **値**: job tag の数値（スキルはレベル、知識は重要度、興味は適性、
-  仕事価値観は満足感の充足しやすさ）。
-  領域によって尺度が異なります。
+- **値**: job tag の数値で、各職業の就業者に尋ねた回答の平均値です。尺度は領域ごとに異なります。
+  - スキル: レベル 0〜7（8段階）。目安の文言が項目ごとに異なるため、
+    項目どうしの値の高低は比べられません（同じ項目での職業どうしの比較はできます）。
+  - 知識: 重要度 0〜5（6段階。0 は「仕事とは無関係」）
+  - 興味: その職業にどの程度向いているか 1〜5（5段階）
+  - 仕事価値観: 満足感の得やすさ 1〜5（5段階）
+
+  出典: JILPT 資料シリーズ No.260（p.25、p.51）、No.310（p.62〜66）
 - **類似度**: 領域ごとに全職業の最小値を 0、最大値を 1 に揃えたうえで、
   2つの職業の差の二乗平均平方根（RMSE）を求め、1 − RMSE としたもの。
   項目数の多い領域に偏らないよう、領域ごとに平均してから領域間で平均しています。
