@@ -129,7 +129,9 @@ def test_similarity_ignores_level_per_domain(scores: pd.DataFrame) -> None:
         occupation_id=5,
         value=lambda d: d["value"] + d["domain"].map({"スキル": 1.0, "興味": -1.0}),
     )
-    df = normalize(pd.concat([scores, shifted], ignore_index=True)[scores.columns[:-2]])
+    df = normalize(
+        pd.concat([scores, shifted], ignore_index=True).drop(columns=["norm", "centered"])
+    )
 
     assert similarity(df, 1, 5) == pytest.approx(1.0)
 
