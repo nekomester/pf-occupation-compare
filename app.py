@@ -210,18 +210,22 @@ st.caption(
     "job tag（職業情報提供サイト）の数値データで比べます。"
 )
 
+# 職種を表す語が後ろに来る名前が多い（小学校教員、外科医）ので、前方一致ではなく部分一致で絞り込む
+st.caption("職業名の一部を入力すると候補を絞り込めます（例: 教員、事務、エンジニア）。")
 col_a, col_b = st.columns(2)
 a = col_a.selectbox(
     "職業A",
     names.index,
     index=default_index(names, DEFAULT_PAIR[0], 0),
     format_func=names.get,
+    filter_mode="contains",
 )
 b = col_b.selectbox(
     "職業B",
     names.index,
     index=default_index(names, DEFAULT_PAIR[1], 1),
     format_func=names.get,
+    filter_mode="contains",
 )
 selected = st.pills("比べる領域", DOMAINS, selection_mode="multi", default=DOMAINS)
 domains = tuple(d for d in DOMAINS if d in (selected or []))
