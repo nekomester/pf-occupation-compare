@@ -346,6 +346,7 @@ st.caption(
             f"職業情報提供サイト（job tag）より {source['downloaded']} にダウンロード",
             "（[https://shigoto.mhlw.go.jp/User/download](https://shigoto.mhlw.go.jp/User/download)）"
             "を加工して作成",
+            "本アプリは個人が作成したもので、厚生労働省および労働政策研究・研修機構（JILPT）とは関係ありません。",
         ]
     )
 )
