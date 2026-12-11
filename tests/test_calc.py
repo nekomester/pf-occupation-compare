@@ -123,6 +123,17 @@ def test_similarity_not_dominated_by_item_count(scores: pd.DataFrame) -> None:
     assert similarity(doubled, 1, 3) == pytest.approx(similarity(scores, 1, 3))
 
 
+def test_similarity_ignores_level_per_domain(scores: pd.DataFrame) -> None:
+    # 職業1をもとに、スキルは全項目 +1、興味は全項目 −1 ずらした職業5を足す
+    shifted = scores[scores["occupation_id"] == 1].assign(
+        occupation_id=5,
+        value=lambda d: d["value"] + d["domain"].map({"スキル": 1.0, "興味": -1.0}),
+    )
+    df = normalize(pd.concat([scores, shifted], ignore_index=True)[scores.columns[:-2]])
+
+    assert similarity(df, 1, 5) == pytest.approx(1.0)
+
+
 def test_similarity_without_features_is_zero(scores: pd.DataFrame) -> None:
     # 職業3の興味は中心化値がすべて 0（特徴なし）なので、ノルムが 0 になり類似度は 0
     assert similarity(scores, 1, 3, domains=["興味"]) == 0.0

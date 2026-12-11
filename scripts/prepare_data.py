@@ -102,6 +102,9 @@ def build_occupations(body: pd.DataFrame) -> pd.DataFrame:
 def build_scores(body: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
     """領域ごとの数値を縦持ちにする。値のない（未調査の）組み合わせは出力しない。
 
+    職業ごとに、領域の項目が全部そろっているか全部ないかのどちらかであることを確かめる
+    （一部だけ欠けると、calc.py の中心化と類似度で使う項目がずれるため）。
+
     列: occupation_id, domain, item_id, item, item_order, value, not_relevant
     not_relevant は無関係フラグ（スキル・知識のみ）。他の領域は False。
     """
@@ -135,6 +138,12 @@ def build_scores(body: pd.DataFrame, labels: dict[str, str]) -> pd.DataFrame:
         values["domain"] = domain
         values["item"] = values["item_id"].map(labels)
         values["item_order"] = values["item_id"].map({c: i for i, c in enumerate(cols)})
+
+        counts = values.dropna(subset=["value"]).groupby(ID_COL).size()
+        partial = counts[counts != len(cols)]
+        if not partial.empty:
+            ids = partial.index.tolist()
+            raise ValueError(f"{domain}の項目が一部だけ欠けている職業があります: 収録番号 {ids}")
         frames.append(values)
 
     scores = pd.concat(frames, ignore_index=True).dropna(subset=["value"])

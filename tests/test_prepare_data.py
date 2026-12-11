@@ -73,3 +73,11 @@ def test_build_scores(raw_file: Path) -> None:
     b = scores[scores["occupation_id"] == 3]
     assert set(b["domain"]) == {"スキル", "興味"}
     assert b.loc[b["item"] == "読解力", "not_relevant"].item()
+
+
+def test_build_scores_rejects_partially_missing_domain(raw_file: Path) -> None:
+    body, labels, _ = read_raw(raw_file)
+    body.loc[body["IPD_01_01_001"] == "3", "IPD_04_03_01_002"] = None  # 職業Bの傾聴力だけ欠ける
+
+    with pytest.raises(ValueError, match="一部だけ欠けている"):
+        build_scores(body, labels)

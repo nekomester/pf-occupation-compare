@@ -2,6 +2,8 @@
 
 入力はすべて data/processed/scores.csv の形式（縦持ち）の DataFrame。
 列: occupation_id, domain, item_id, item, item_order, value, not_relevant
+前提: 職業ごとに、各領域の項目は全部そろっているか全部ないか（scripts/prepare_data.py で確認）。
+     一部だけ欠けると、中心化に使う項目と類似度で使う共通の項目がずれ、水準の影響が残る。
 
 用語:
   正規化値（norm） 領域ごとに、全職業の最小値を 0、最大値を 1 にした値。
